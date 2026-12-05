@@ -1,0 +1,50 @@
+name: Daily SMA report
+
+on:
+  schedule:
+    # 21:30 UTC, Monday to Friday. US markets close at 20:00 or 21:00 UTC
+    # depending on daylight saving, and Euronext/Xetra close earlier, so every
+    # closing price is in by then. In Brussels: 22:30 (winter) / 23:30 (summer).
+    - cron: "30 21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Send even if there is no new trading day (for testing)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # lets the job save the webpage back to the repository
+
+concurrency: daily-sma
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Build report and send email
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          PAGE_URL: ${{ vars.PAGE_URL }}
+          NEAR_PCT: ${{ vars.NEAR_PCT }}
+        run: python tracker.py ${{ inputs.force && '--force' || '' }}
+
+      - name: Publish webpage
+        run: |
+          git config user.name "sma-bot"
+          git config user.email "sma-bot@users.noreply.github.com"
+          git add docs/index.html isin_map.csv
+          git diff --staged --quiet || (git commit -m "Update daily report" && git push)
