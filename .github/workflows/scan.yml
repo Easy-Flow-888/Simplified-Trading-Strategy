@@ -1,0 +1,51 @@
+name: Scan SMA universe
+
+on:
+  schedule:
+    # 22:00 UTC, Monday to Friday: 30 minutes after the daily report.
+    - cron: "0 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Scan even if there is no new trading day (for testing)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # lets the job save the scan page back to the repository
+
+concurrency: daily-sma   # same group as daily.yml, so the two runs never overlap
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Scan universe and send email
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          PAGE_URL: ${{ vars.PAGE_URL }}
+          SCAN_MAX_LOOKUPS: ${{ vars.SCAN_MAX_LOOKUPS }}
+          SCAN_LIST: ${{ vars.SCAN_LIST }}
+        run: python tracker.py --scan ${{ inputs.force && '--force' || '' }}
+
+      - name: Publish scan page
+        run: |
+          git config user.name "sma-bot"
+          git config user.email "sma-bot@users.noreply.github.com"
+          for f in docs/scan.html universe_map.csv; do
+            [ -f "$f" ] && git add "$f" || true
+          done
+          git diff --staged --quiet || (git commit -m "Update scan" && git pull --rebase && git push)
